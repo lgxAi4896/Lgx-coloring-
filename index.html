@@ -356,6 +356,23 @@
   .bar-fill { height: 100%; width: 1%; background: var(--ac); transition: width 0.12s linear; }
   .exp-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 </style>
+<style>
+  .lgx-enter:hover, .lgx-enter:active { background: var(--ac); color: var(--ac-ink); }
+</style>
+<noscript><style>.lgx-sub::after { content: " • JAVASCRIPT MATI"; color: red; }</style></noscript>
+<script>
+window.onerror = function (msg, src, line) {
+  var box = document.createElement("div");
+  box.style.cssText = "position:fixed;left:8px;right:8px;top:40px;z-index:9999;background:#b00020;color:#fff;padding:10px;border-radius:8px";
+  box.textContent = "ERROR baris " + line + ": " + msg;
+  (document.body || document.documentElement).appendChild(box);
+};
+document.addEventListener("click", function (e) {
+  if (e.target.id === "enterApp") {
+    document.getElementById("splash").style.display = "none";
+  }
+});
+</script>
 </head>
 <body>
 
@@ -578,4 +595,432 @@ try {
         c += a[10] * 0.3 * smoothstep(0.6, 1.0, l) + a[11] * 0.3 * (1.0 - smoothstep(0.0, 0.35, l));
 
         c.r += a[12] * 0.2 * (1.0 - smoothstep(0.0, 0.4, l)) + a[14] * 0.2 * (1.0 - abs(l - 0.5) * 2.0) + a[16] * 0.2 * smoothstep(0.6, 1.0, l);
-        c.b += a[13] * 0.2 * (1.0
+        c.b += a[13] * 0.2 * (1.0 - smoothstep(0.0, 0.4, l)) + a[15] * 0.2 * (1.0 - abs(l - 0.5) * 2.0) + a[17] * 0.2 * smoothstep(0.6, 1.0, l);
+
+        if (a[18] > 0.001) {
+          float g = dot(c, vec3(0.299, 0.587, 0.114));
+          vec3 tinted = mix(vec3(0.12, 0.22, 0.35), vec3(0.95, 0.78, 0.55), g);
+          c = mix(c, tinted, clamp(a[18], 0.0, 1.0));
+        }
+
+        l = dot(c, vec3(0.299, 0.587, 0.114));
+        float maxCh = max(c.r, max(c.g, c.b));
+        float minCh = min(c.r, min(c.g, c.b));
+        float satNow = maxCh - minCh;
+        float vibBoost = a[9] * (1.0 - clamp(satNow * 2.0, 0.0, 1.0));
+        c = mix(vec3(l), c, max(0.0, 1.0 + a[2] + vibBoost));
+
+        float h = a[7] * 3.14159;
+        vec3 k = vec3(0.57735);
+        c = c * cos(h) + cross(k, c) * sin(h) + k * dot(k, c) * (1.0 - cos(h));
+
+        if (a[19] > 0.001) {
+          float lift = a[19] * 0.25;
+          c = c * (1.0 - lift * 0.6) + lift;
+        }
+
+        c *= 1.0 - a[8] * smoothstep(0.25, 0.75, distance(u, vec2(0.5)));
+        gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+      }
+    `));
+    gl.linkProgram(pg);
+    gl.useProgram(pg);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    glReady = true;
+  }
+} catch (err) {
+  glReady = false;
+}
+
+let srcEl = null, isVid = false, vid = null, beforeMode = false, audioEnabled = true;
+
+function computeState() {
+  const sum = {
+    exp:0, con:0, sat:0, temp:0, tint:0, hi:0, sh:0, hue:0, vig:0,
+    vib:0, wht:0, blk:0, shR:0, shB:0, midR:0, midB:0, hiR:0, hiB:0,
+    tintAmt:0, fade:0, sharp:0, clarity:0, denoise:0
+  };
+  if (!beforeMode) {
+    activeStack.forEach(item => {
+      if (!item.enabled) return;
+      for (const k in item.vals) sum[k] = (sum[k] || 0) + item.vals[k];
+    });
+  }
+  return sum;
+}
+
+function draw() {
+  if (!srcEl || !glReady) return;
+  if (isVid && (srcEl.readyState < 2 || !srcEl.videoWidth)) return;
+  if (!isVid && srcEl.tagName === "IMG" && !srcEl.complete) return;
+  const st = computeState();
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, srcEl);
+  const arr = [
+    st.exp, st.con, st.sat, st.temp, st.tint, st.hi, st.sh, st.hue, st.vig,
+    st.vib, st.wht, st.blk, st.shR, st.shB, st.midR, st.midB, st.hiR, st.hiB,
+    st.tintAmt, st.fade
+  ].map(x => x / 100);
+  gl.uniform2f(gl.getUniformLocation(pg, "res"), cv.width, cv.height);
+  gl.uniform1fv(gl.getUniformLocation(pg, "a"), arr);
+  gl.uniform1f(gl.getUniformLocation(pg, "uSharp"), st.sharp / 100);
+  gl.uniform1f(gl.getUniformLocation(pg, "uClarity"), st.clarity / 100);
+  gl.uniform1f(gl.getUniformLocation(pg, "uDenoise"), st.denoise / 100);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+
+function useSource(el, w, h) {
+  srcEl = el;
+  const k = Math.min(1, 1920 / Math.max(w, h, 1));
+  cv.width = Math.max(2, Math.round(w * k) & ~1);
+  cv.height = Math.max(2, Math.round(h * k) & ~1);
+  if (glReady) gl.viewport(0, 0, cv.width, cv.height);
+  draw();
+}
+
+function loadSample() {
+  const c = document.createElement("canvas");
+  c.width = 960; c.height = 540;
+  const ctx = c.getContext("2d");
+  const g = ctx.createLinearGradient(0, 0, 0, 540);
+  g.addColorStop(0, "#1d3557");
+  g.addColorStop(0.65, "#e76f51");
+  g.addColorStop(1, "#21191d");
+  ctx.fillStyle = g; ctx.fillRect(0, 0, 960, 540);
+  ctx.fillStyle = "#ffe6a7"; ctx.beginPath(); ctx.arc(640, 270, 62, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#16262e";
+  ctx.beginPath(); ctx.moveTo(0, 430); ctx.lineTo(250, 270); ctx.lineTo(500, 410);
+  ctx.lineTo(750, 310); ctx.lineTo(960, 440); ctx.lineTo(960, 540); ctx.lineTo(0, 540); ctx.fill();
+  useSource(c, 960, 540);
+}
+
+function renderPresets() {
+  $("presets").innerHTML = PRESETS.map((p, i) =>
+    `<button type="button" class="preset-pill ${i === activePreset ? "active" : ""}" data-pi="${i}"><span class="dot" style="background:${i === activePreset ? "var(--ac-ink)" : p.dot}"></span>${p.name}</button>`
+  ).join("");
+  document.querySelectorAll(".preset-pill").forEach(btn => {
+    btn.onclick = () => {
+      activePreset = +btn.dataset.pi;
+      const pv = PRESETS[activePreset].vals;
+      const make = (id, open, keys) => {
+        const vals = {};
+        keys.forEach(k => vals[k] = pv[k] || 0);
+        return { uid: nextUid++, id, enabled: true, open, vals };
+      };
+      activeStack = [
+        make("exposure", false, ["exp"]),
+        make("bc", true, ["con", "hi", "sh"]),
+        make("lumetri", true, ["temp", "tint", "sat"]),
+        make("vignette", false, ["vig"])
+      ];
+      // nilai preset lain (vibrance, shadow blue, fade, dll.)
+      [["vibrance", ["vib"]], ["wb", ["wht", "blk"]], ["balance", ["shR", "shB", "midR", "midB", "hiR", "hiB"]],
+       ["sharpen", ["sharp"]], ["fade", ["fade"]]].forEach(x => {
+        if (x[1].some(k => pv[k])) activeStack.push(make(x[0], false, x[1]));
+      });
+      renderPresets();
+      renderControls();
+      draw();
+    };
+  });
+}
+
+function renderCatalog() {
+  const q = $("fxSearch").value.trim().toLowerCase();
+  const list = FX_CATALOG.filter(f => f.name.toLowerCase().includes(q) || f.cat.toLowerCase().includes(q));
+  $("fxCatalog").innerHTML = list.length ? list.map(f => `
+    <div class="fx-item">
+      <div class="fx-item-info">
+        <span class="fx-item-name">${f.name}</span>
+        <span class="fx-item-cat">${f.cat}</span>
+      </div>
+      <button type="button" class="pri" data-add="${f.id}">+ Tambah</button>
+    </div>
+  `).join("") : `<div class="empty">Efek tidak ditemukan.</div>`;
+  document.querySelectorAll("[data-add]").forEach(btn => {
+    btn.onclick = () => {
+      const def = FX_CATALOG.find(x => x.id === btn.dataset.add);
+      const vals = {};
+      def.params.forEach(p => vals[p.k] = p.def);
+      activeStack.push({ uid: nextUid++, id: def.id, enabled: true, open: true, vals });
+      renderControls();
+      switchTab("controls");
+      $("msg").textContent = `Efek "${def.name}" ditambahkan ke Effect Controls.`;
+    };
+  });
+}
+
+function renderControls() {
+  if (!activeStack.length) {
+    $("tab-controls").innerHTML = `<div class="empty">Belum ada efek. Buka tab <b>Effects &amp; Presets</b> untuk menambah efek.</div>`;
+    return;
+  }
+  $("tab-controls").innerHTML = activeStack.map(item => {
+    const def = FX_CATALOG.find(x => x.id === item.id);
+    const paramsHtml = item.open ? `<div class="fx-params">` + def.params.map(p => `
+      <label class="s">
+        <span>${p.label}</span>
+        <input type="range" min="${p.min}" max="${p.max}" value="${item.vals[p.k] || 0}" data-uid="${item.uid}" data-k="${p.k}">
+        <output>${item.vals[p.k] || 0}</output>
+      </label>
+    `).join("") + `</div>` : "";
+    return `
+      <div class="fx-card ${item.enabled ? "" : "off"}">
+        <div class="fx-head">
+          <button type="button" class="fx-toggle" data-tog="${item.uid}">fx</button>
+          <span class="fx-title" data-open="${item.uid}">${item.open ? "▾" : "▸"} ${def.name}</span>
+          <button type="button" class="fx-icon" data-rst="${item.uid}" title="Reset">↺</button>
+          <button type="button" class="fx-icon del" data-del="${item.uid}" title="Hapus">✕</button>
+        </div>
+        ${paramsHtml}
+      </div>
+    `;
+  }).join("");
+
+  document.querySelectorAll("[data-tog]").forEach(b => b.onclick = () => {
+    const it = activeStack.find(x => x.uid === +b.dataset.tog);
+    it.enabled = !it.enabled; renderControls(); draw();
+  });
+  document.querySelectorAll("[data-open]").forEach(el => el.onclick = () => {
+    const it = activeStack.find(x => x.uid === +el.dataset.open);
+    it.open = !it.open; renderControls();
+  });
+  document.querySelectorAll("[data-rst]").forEach(b => b.onclick = () => {
+    const it = activeStack.find(x => x.uid === +b.dataset.rst);
+    const def = FX_CATALOG.find(x => x.id === it.id);
+    def.params.forEach(p => it.vals[p.k] = p.def);
+    renderControls(); draw();
+  });
+  document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => {
+    activeStack = activeStack.filter(x => x.uid !== +b.dataset.del);
+    renderControls(); draw();
+  });
+  document.querySelectorAll('#tab-controls input[type="range"]').forEach(inp => {
+    inp.oninput = () => {
+      const it = activeStack.find(x => x.uid === +inp.dataset.uid);
+      it.vals[inp.dataset.k] = +inp.value;
+      inp.nextElementSibling.textContent = inp.value;
+      draw();
+    };
+  });
+}
+
+$("fxSearch").oninput = renderCatalog;
+$("resetAllBtn").onclick = () => {
+  activeStack = []; activePreset = 0;
+  renderPresets(); renderControls(); draw();
+  $("msg").textContent = "Semua efek direset.";
+};
+
+$("audioBtn").onclick = () => {
+  audioEnabled = !audioEnabled;
+  if (vid) vid.muted = !audioEnabled;
+  $("audioBtn").textContent = audioEnabled ? "Audio: ON" : "Audio: OFF";
+  $("audioBtn").classList.toggle("audio-muted", !audioEnabled);
+  $("msg").textContent = audioEnabled ? "Audio video diaktifkan." : "Audio video dibisukan.";
+};
+
+$("projFile").onchange = async e => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  try {
+    const txt = await f.text();
+    const mapped = {};
+    if (txt.trim().startsWith("{")) {
+      const obj = JSON.parse(txt);
+      const srcObj = obj.values || obj.params || obj;
+      for (const k in srcObj) if (typeof srcObj[k] === "number") mapped[k.toLowerCase()] = srcObj[k];
+    } else {
+      const numMatches = [...txt.matchAll(/([a-zA-Z0-9_]+)\s*[:=]\s*(-?\d+(?:\.\d+)?)/g)];
+      numMatches.forEach(m => { mapped[m[1].toLowerCase()] = parseFloat(m[2]); });
+    }
+    if (!Object.keys(mapped).length) throw new Error("Parameter tidak terbaca");
+    activeStack = FX_CATALOG.map((def, idx) => {
+      const vals = {};
+      def.params.forEach(p => {
+        const key = p.k.toLowerCase();
+        vals[p.k] = Math.max(p.min, Math.min(p.max, Math.round(key in mapped ? mapped[key] : p.def)));
+      });
+      return { uid: nextUid++, id: def.id, enabled: true, open: idx < 3, vals };
+    });
+    renderControls(); draw(); switchTab("controls");
+    $("msg").textContent = `Project/preset "${f.name}" berhasil diimpor.`;
+  } catch (err) {
+    $("msg").textContent = `Gagal impor "${f.name}": ${err.message}`;
+  }
+  e.target.value = "";
+};
+
+const holdBefore = v => { beforeMode = v; draw(); };
+$("cmpBtn").onpointerdown = () => holdBefore(true);
+["pointerup", "pointerleave", "pointercancel"].forEach(ev => $("cmpBtn").addEventListener(ev, () => holdBefore(false)));
+
+function updateFormats() {
+  const list = isVid
+    ? ["video/mp4", "video/webm"].filter(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m))
+    : ["image/jpeg", "image/png", "image/webp"];
+  if (isVid && !list.length) list.push("video/webm");
+  $("fmt").replaceChildren(...list.map(m => new Option(m.split("/")[1].toUpperCase(), m)));
+}
+
+function fmtTime(sec) {
+  const s = Math.max(0, Math.floor(sec || 0));
+  return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+}
+
+function loopVid(m) {
+  if (vid !== m) return;
+  if (!m.paused) {
+    draw();
+    if (m.duration) {
+      $("scrub").value = (m.currentTime / m.duration) * 100;
+      $("timeLbl").textContent = fmtTime(m.currentTime);
+    }
+  }
+  requestAnimationFrame(() => loopVid(m));
+}
+
+$("file").onchange = e => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  if (vid) { vid.pause(); vid = null; }
+  const url = URL.createObjectURL(f);
+  const isV = (f.type && f.type.startsWith("video/")) || /\.(mp4|mov|webm|mkv|m4v|3gp|avi)$/i.test(f.name || "");
+  if (isV) {
+    const m = document.createElement("video");
+    m.playsInline = true; m.setAttribute("playsinline", "");
+    m.muted = !audioEnabled; m.loop = true; m.preload = "auto";
+    m.onerror = () => $("msg").textContent = "Video tidak didukung.";
+    m.onloadeddata = () => {
+      vid = m; isVid = true;
+      $("playBtn").hidden = false; $("playBtn").textContent = "Jeda";
+      $("timeline").classList.add("show");
+      updateFormats();
+      useSource(m, m.videoWidth, m.videoHeight);
+      m.play().catch(() => {});
+      loopVid(m);
+      $("msg").textContent = `Video dimuat: ${f.name}`;
+    };
+    m.onseeked = draw;
+    m.src = url;
+  } else {
+    const im = new Image();
+    im.onerror = () => $("msg").textContent = "Foto tidak didukung.";
+    im.onload = () => {
+      isVid = false;
+      $("playBtn").hidden = true;
+      $("timeline").classList.remove("show");
+      updateFormats();
+      useSource(im, im.naturalWidth, im.naturalHeight);
+      $("msg").textContent = `Foto dimuat: ${f.name}`;
+    };
+    im.src = url;
+  }
+  e.target.value = "";
+};
+
+$("playBtn").onclick = () => {
+  if (!vid) return;
+  if (vid.paused) { vid.play(); $("playBtn").textContent = "Jeda"; }
+  else { vid.pause(); $("playBtn").textContent = "Putar"; }
+};
+$("scrub").oninput = e => {
+  if (!vid || !vid.duration) return;
+  vid.currentTime = (e.target.value / 100) * vid.duration;
+  $("timeLbl").textContent = fmtTime(vid.currentTime);
+};
+
+let cancelExportFlag = false, activeRecorder = null;
+function setProgress(pct) {
+  const clamped = Math.max(1, Math.min(100, Math.round(pct)));
+  $("expPct").textContent = clamped + "%";
+  $("expBar").style.width = clamped + "%";
+}
+
+$("cancelExpBtn").onclick = () => {
+  cancelExportFlag = true;
+  if (activeRecorder && activeRecorder.state !== "inactive") {
+    try { activeRecorder.stop(); } catch (e) {}
+  }
+  if (vid) { vid.pause(); vid.loop = true; }
+  $("expModal").classList.remove("show");
+  $("msg").textContent = "Ekspor dibatalkan.";
+};
+
+$("saveBtn").onclick = async () => {
+  const type = $("fmt").value || (isVid ? "video/webm" : "image/jpeg");
+  cancelExportFlag = false;
+  setProgress(1);
+  $("expModal").classList.add("show");
+  $("msg").textContent = "Merender…";
+  try {
+    let blob;
+    if (!isVid) {
+      draw();
+      for (let p = 10; p <= 80; p += 20) {
+        if (cancelExportFlag) return;
+        setProgress(p);
+        await new Promise(r => setTimeout(r, 30));
+      }
+      blob = await new Promise(r => cv.toBlob(r, type, 0.95));
+      if (cancelExportFlag) return;
+      setProgress(100);
+    } else {
+      const m = vid; m.pause(); m.loop = false;
+      if (m.currentTime) {
+        await new Promise(r => { m.addEventListener("seeked", r, { once: true }); m.currentTime = 0; });
+      }
+      const st = cv.captureStream(30);
+      if (audioEnabled) {
+        try { (m.captureStream || m.mozCaptureStream).call(m).getAudioTracks().forEach(a => st.addTrack(a)); } catch (e) {}
+      }
+      const rec = new MediaRecorder(st, { mimeType: type, videoBitsPerSecond: 8e6 });
+      activeRecorder = rec;
+      const parts = [];
+      rec.ondataavailable = e => { if (e.data && e.data.size) parts.push(e.data); };
+      const done = new Promise(r => rec.onstop = r);
+      const timer = setInterval(() => {
+        if (cancelExportFlag) return;
+        if (m.duration) setProgress((m.currentTime / m.duration) * 100);
+      }, 100);
+      rec.start();
+      await m.play();
+      await new Promise(r => m.addEventListener("ended", r, { once: true }));
+      clearInterval(timer);
+      if (cancelExportFlag) return;
+      setProgress(100);
+      rec.stop();
+      await done;
+      m.loop = true;
+      blob = new Blob(parts, { type });
+    }
+    if (cancelExportFlag) return;
+    const ext = (blob.type.split("/")[1] || "bin").split(";")[0].replace("jpeg", "jpg");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "coloring-ae-lgx." + ext;
+    a.click();
+    $("expModal").classList.remove("show");
+    $("msg").textContent = "Tersimpan! Cek folder Download di perangkat kamu.";
+  } catch (err) {
+    $("expModal").classList.remove("show");
+    if (!cancelExportFlag) $("msg").textContent = "Gagal ekspor: " + err.message;
+  } finally {
+    activeRecorder = null;
+  }
+};
+
+updateFormats();
+renderPresets();
+renderCatalog();
+renderControls();
+loadSample();
+</script>
+</body>
+</html>
